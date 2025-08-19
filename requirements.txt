@@ -1,0 +1,9 @@
+pandas>=2.2
+numpy>=1.26
+scipy>=1.12
+pydantic>=2.7
+python-dotenv>=1.0
+# TradingView data provider (install from GitHub for Windows compatibility)
+git+https://github.com/StreamAlpha/tvdatafeed.git@master
+yfinance>=0.2.40
+plotly>=5.22
