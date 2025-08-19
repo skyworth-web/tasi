@@ -95,13 +95,18 @@ def scan_market(symbols: List[str], exchange: str = 'TADAWUL', provider: str = '
         try:
             res = analyze_symbol(sym, exchange, provider)
             for row in res['candidates']:
+                # compute simple RR
+                risk = abs(row['close'] - row['sl'])
+                reward = abs(row['tp'] - row['close'])
+                rr = (reward / risk) if risk > 0 else 0.0
                 rows.append({
                     'symbol': sym,
                     'timestamp': row['timestamp'],
                     'close': row['close'],
                     'tp': row['tp'],
                     'sl': row['sl'],
-                    'entry_iq': row['entry_iq']
+                    'entry_iq': row['entry_iq'],
+                    'rr': rr
                 })
         except Exception as e:
             rows.append({'symbol': sym, 'error': str(e)})

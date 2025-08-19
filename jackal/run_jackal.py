@@ -53,6 +53,7 @@ def main():
     parser.add_argument('--provider', type=str, default='tv', choices=['tv','yahoo'], help='Live data provider: tv or yahoo')
     parser.add_argument('--scan', action='store_true', help='Scan market using symbols file (TASI)')
     parser.add_argument('--symbols-file', type=str, default=None, help='CSV file with TASI symbols (column: symbol)')
+    parser.add_argument('--watch', type=int, default=0, help='If >0, continuously rescan every N seconds (scan mode)')
     args=parser.parse_args()
 
     cfg=load_config()
@@ -62,11 +63,55 @@ def main():
         from .utils.symbols import load_tasi_symbols
         from .market_scanner import scan_market
         syms = load_tasi_symbols(args.symbols_file)
-        dfscan = scan_market(syms, exchange=args.exchange, provider=args.provider)
         os.makedirs('artifacts', exist_ok=True)
-        outp = os.path.join('artifacts','scan_results.csv')
-        dfscan.to_csv(outp, index=False, encoding='utf-8-sig')
-        print(f"Scan complete. Saved {len(dfscan)} rows to {outp}")
+        sent_cache=set()
+        def _notify(dfrow: dict):
+            # Build message
+            msg = (
+                f"Jackal Signal | Symbol: {dfrow['symbol']} | Entry: {dfrow['close']} | "
+                f"TP: {dfrow['tp']} | SL: {dfrow['sl']} | IQ: {dfrow.get('entry_iq','')} | RR: {round(dfrow.get('rr',0.0),2)}"
+            )
+            print("[Notify]", msg)
+            # Email
+            if os.getenv("EMAIL_ENABLED", "0") == "1":
+                try:
+                    from .mailer import send_email
+                    send_email(subject=f"Jackal Signal {dfrow['symbol']}", body=msg)
+                except Exception as e:
+                    print(f"[Notify][Email] Failed: {e}")
+            # WhatsApp
+            if os.getenv("WHATSAPP_ENABLED", "0") == "1":
+                try:
+                    from .whatsapp_sender import send_whatsapp
+                    send_whatsapp(body=msg)
+                except Exception as e:
+                    print(f"[Notify][WhatsApp] Failed: {e}")
+
+        def _run_scan_once():
+            dfscan = scan_market(syms, exchange=args.exchange, provider=args.provider)
+            outp = os.path.join('artifacts','scan_results.csv')
+            dfscan.to_csv(outp, index=False, encoding='utf-8-sig')
+            print(f"Scan complete. Saved {len(dfscan)} rows to {outp}")
+            # Sort best
+            if not dfscan.empty and 'rr' in dfscan.columns and 'entry_iq' in dfscan.columns:
+                ranked = dfscan.sort_values(['entry_iq','rr'], ascending=[False, False])
+                best = ranked.iloc[0]
+                key = (best['symbol'], str(best['timestamp']))
+                if key not in sent_cache and float(best.get('entry_iq',0)) >= 85.0:
+                    sent_cache.add(key)
+                    _notify(dict(best))
+            else:
+                print("No valid candidates this scan.")
+
+        if args.watch > 0:
+            while True:
+                try:
+                    _run_scan_once()
+                except Exception as e:
+                    print(f"[Scan] Error: {e}")
+                time.sleep(args.watch)
+        else:
+            _run_scan_once()
         return
     
     if args.live:
